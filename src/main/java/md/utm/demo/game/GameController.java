@@ -1,7 +1,5 @@
 package md.utm.demo.game;
 
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,7 +13,10 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import md.utm.demo.game.dto.CreateGameRequest;
+import md.utm.demo.game.dto.CursorPage;
 import md.utm.demo.game.dto.GameResponse;
 
 
@@ -29,10 +30,15 @@ public class GameController {
         this.service = service;
     }
 
+    /**
+     * Cursor pagination: pass the previous page's {@code nextCursor} as
+     * {@code ?cursor=} to get the next page. See docs/dynamodb-design.md.
+     */
     @GetMapping
-    public Page<GameResponse> list(@RequestParam(required = false) Genre genre,
-                                   Pageable pageable) {
-        return service.findAll(genre, pageable);
+    public CursorPage<GameResponse> list(@RequestParam(required = false) Genre genre,
+                                         @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+                                         @RequestParam(required = false) String cursor) {
+        return service.findAll(genre, size, cursor);
     }
 
     @GetMapping("/{id}")

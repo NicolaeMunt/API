@@ -1,58 +1,48 @@
 package md.utm.demo.game;
 
-import org.springframework.data.annotation.Id;
-import org.springframework.data.mongodb.core.index.CompoundIndex;
-import org.springframework.data.mongodb.core.index.Indexed;
-import org.springframework.data.mongodb.core.mapping.Document;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 
-@Document(collection = "games")
-@CompoundIndex(name = "uq_title_dev",
-               def = "{'title': 1, 'developer': 1}",
-               unique = true)
-public class Game {
+/**
+ * A game as stored in DynamoDB. Immutable: every change returns a new copy
+ * with {@code version} incremented, which the repository uses for optimistic
+ * locking.
+ */
+public record Game(
+        String id,
+        String title,
+        String developer,
+        Genre genre,
+        int releaseYear,
+        Instant createdAt,
+        Instant updatedAt,
+        Instant deletedAt,
+        long version) {
 
-    @Id
-    private String id;
-
-    private String title;
-
-    private String developer;
-
-    @Indexed
-    private Genre genre;
-
-    private int releaseYear;
-
-    private Instant deletedAt;
-
-    private Instant createdAt;
-    private Instant updatedAt;
-
-    protected Game() {
-        // required by Spring Data for document → object mapping
+    public static Game newGame(String title, String developer, Genre genre, int releaseYear) {
+        Instant now = now();
+        return new Game(UUID.randomUUID().toString(), title, developer, genre, releaseYear,
+                now, now, null, 1);
     }
 
-    public Game(String title, String developer, Genre genre, int releaseYear) {
-        this.title = title;
-        this.developer = developer;
-        this.genre = genre;
-        this.releaseYear = releaseYear;
+    public Game withDetails(String title, String developer, Genre genre, int releaseYear) {
+        return new Game(id, title, developer, genre, releaseYear,
+                createdAt, now(), null, version + 1);
     }
 
-    public void update(String title, String developer, Genre genre, int releaseYear) {
-        this.title = title;
-        this.developer = developer;
-        this.genre = genre;
-        this.releaseYear = releaseYear;
+    public Game softDeleted() {
+        Instant now = now();
+        return new Game(id, title, developer, genre, releaseYear,
+                createdAt, now, now, version + 1);
     }
 
-    public String getId()        { return id; }
-    public String getTitle()     { return title; }
-    public String getDeveloper() { return developer; }
-    public Genre getGenre()      { return genre; }
-    public int getReleaseYear()  { return releaseYear; }
-    public void softDelete() {
-        this.deletedAt = Instant.now();
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    /** Microsecond precision, so the value survives the round trip through DynamoDB exactly. */
+    private static Instant now() {
+        return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 }

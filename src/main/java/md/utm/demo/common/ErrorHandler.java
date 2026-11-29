@@ -29,6 +29,16 @@ public class ErrorHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
+    @ExceptionHandler(GameConflictException.class)
+    ProblemDetail concurrentModification(GameConflictException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
+    @ExceptionHandler(InvalidCursorException.class)
+    ProblemDetail invalidCursor(InvalidCursorException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
     @ExceptionHandler (HttpMessageNotReadableException.class)
     ProblemDetail badRequest(HttpMessageNotReadableException e) {
         log.error("Bad request: " + e.getMessage(), e);
