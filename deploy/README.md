@@ -7,7 +7,7 @@ rules and pagination contract are in [`docs/dynamodb-design.md`](../docs/dynamod
 |---|---|---|
 | Local development | DynamoDB Local (in memory) | [`local/docker-compose.yml`](local/docker-compose.yml) |
 | Tests and CI | DynamoDB Local via Testcontainers | `./mvnw verify` |
-| AWS | DynamoDB on-demand | Terraform (next step): API Gateway → VPC Link → Cloud Map → ECS Fargate |
+| AWS | DynamoDB on-demand | [`infra/`](../infra/README.md) (Terraform) + [`aws-deploy.sh`](aws-deploy.sh): API Gateway → VPC Link → Cloud Map → ECS Fargate |
 
 ## Local development
 
@@ -34,7 +34,7 @@ If port 8080 is taken: `GAMEVAULT_PORT=8088 docker compose -f deploy/local/docke
 | Env var | Default | Meaning |
 |---|---|---|
 | `APP_DYNAMODB_TABLE` | `gamevault-games` | table name |
-| `AWS_REGION` | `eu-central-1` | set automatically on ECS |
+| `AWS_REGION` | `eu-north-1` | set automatically on ECS |
 | `APP_DYNAMODB_ENDPOINT` | (unset) | DynamoDB Local URL. When set, dummy credentials are used |
 | `APP_DYNAMODB_CREATE_TABLE` | `false` | create the table on startup (local and tests only; Terraform owns it on AWS) |
 | `APP_INSTANCE_ID` | `api-1` | returned in `X-Instance-Id` and `/whoami` |

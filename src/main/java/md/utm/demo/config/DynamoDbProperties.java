@@ -18,7 +18,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("app.dynamodb")
 public record DynamoDbProperties(
         @DefaultValue("gamevault-games") String table,
-        @DefaultValue("eu-central-1") String region,
+        @DefaultValue("eu-north-1") String region,
         URI endpoint,
         @DefaultValue("false") boolean createTable) {
 }

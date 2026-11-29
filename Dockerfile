@@ -1,5 +1,8 @@
 # ---- build ----------------------------------------------------------------
-FROM maven:3.9-eclipse-temurin-25 AS build
+# Runs on the build machine's own CPU even when building for another one
+# (docker buildx --platform linux/arm64): the jar is the same everywhere,
+# so only the small runtime stage below runs under emulation.
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY pom.xml .
 RUN mvn -q -B dependency:go-offline
