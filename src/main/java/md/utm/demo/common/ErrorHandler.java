@@ -2,12 +2,18 @@ package md.utm.demo.common;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+// Must run before Boot's ProblemDetailsExceptionHandler (@Order(0), enabled by
+// spring.mvc.problemdetails.enabled), otherwise it handles
+// HttpMessageNotReadableException first and badRequest() below never runs.
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice
 public class ErrorHandler {
 
