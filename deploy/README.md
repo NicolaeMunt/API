@@ -70,7 +70,11 @@ docker build -t gamevault-rs-controller:local deploy/replicaset-controller
 kubectl apply -k deploy/k8s
 kubectl -n gamevault get pods -w                 # gamevault-0..4 come up one by one (2/2 containers)
 kubectl -n gamevault logs deploy/rs-controller -f
+kubectl -n gamevault port-forward svc/nginx 8089:80   # then: curl -i localhost:8089/whoami
 ```
+
+On Docker Desktop's Kubernetes, locally built images are visible to the
+cluster directly; no image loading step is needed.
 
 Each `gamevault-<n>` pod holds both containers (`api` and `mongod`). Scaling the
 StatefulSet therefore creates or deletes API and database together:

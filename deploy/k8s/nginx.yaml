@@ -108,7 +108,10 @@ kind: Service
 metadata:
   name: nginx
 spec:
-  type: LoadBalancer      # Docker Desktop / minikube tunnel map this to localhost
+  # The external IP depends on the cluster (Docker Desktop's kind-based
+  # cluster hands out a 172.18.x address). Port-forwarding always works:
+  #   kubectl -n gamevault port-forward svc/nginx 8089:80
+  type: LoadBalancer
   selector: { app: nginx }
   ports:
     - port: 80
