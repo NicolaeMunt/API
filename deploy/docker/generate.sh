@@ -67,11 +67,15 @@ cat <<'EOF'
   nginx:
     image: nginx:1.28-alpine
     restart: unless-stopped
-    ports: ["80:80"]
+    ports: ["${GAMEVAULT_PORT:-80}:80"]
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-    depends_on:
 EOF
+# Compose doesn't notice when a mounted file changes; a changed label makes
+# it recreate nginx so the new upstream list is loaded.
+echo "    labels:"
+echo "      gamevault.pairs: \"$N\""
+echo "    depends_on:"
 for ((i = 0; i < N; i++)); do echo "      - api-$i"; done
 
 for ((i = 0; i < N; i++)); do

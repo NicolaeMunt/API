@@ -63,6 +63,7 @@ data:
 
         location /actuator/health {
             proxy_pass http://gamevault_api;
+            proxy_set_header Host $host;   # default "gamevault_api" is rejected by Tomcat (400)
             access_log off;
         }
 

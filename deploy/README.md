@@ -48,6 +48,15 @@ docker volume rm gamevault_mongo-3-data gamevault_mongo-4-data   # drop removed 
 
 Inspect the set: `docker compose exec mongo-0 mongosh --eval "rs.status().members.map(m => [m.name, m.stateStr])"`
 
+Notes:
+- **Port 80 is taken** (e.g. by the host nginx from `deploy/nginx/gamevault`):
+  `GAMEVAULT_PORT=8088 docker compose up -d`.
+- **Project lives in WSL and you run `docker` from Windows**: the `nginx.conf`
+  bind mount fails with `accessing specified distro mount service` unless
+  Docker Desktop → Settings → Resources → WSL integration is enabled for the distro.
+- nginx is recreated automatically when the pair count changes (the
+  `gamevault.pairs` label changes), which loads the new upstream list.
+
 ## Kubernetes
 
 Meant for a local cluster (Docker Desktop Kubernetes, kind or minikube).
