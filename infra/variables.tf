@@ -19,6 +19,18 @@ variable "github_repository" {
   default     = "NicolaeMunt/API"
 }
 
+variable "github_subject_repo" {
+  description = <<-EOT
+    The repository part of the OIDC "sub" claim GitHub sends. This repo uses
+    GitHub's immutable subject format, owner@owner_id/repo@repo_id, so a
+    rename or a re-created repo with the same name can't deploy. Look it up
+    with: gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+    (sub_claim_prefix). For repos without immutable subjects, use "owner/repo".
+  EOT
+  type        = string
+  default     = "NicolaeMunt@114097090/API@1460454115"
+}
+
 variable "github_deploy_branch" {
   type    = string
   default = "main"

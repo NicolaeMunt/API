@@ -85,8 +85,10 @@ resource "aws_service_discovery_service" "api" {
     }
   }
 
-  # ECS reports task health to Cloud Map; unhealthy tasks are deregistered
-  health_check_custom_config {}
+  # No health_check_custom_config: an empty block is never stored by AWS, so
+  # Terraform would plan to replace this service on every run. ECS registers
+  # tasks once they run and deregisters them when they stop, and API Gateway
+  # only routes to registered instances.
 }
 
 # ---- service ------------------------------------------------------------
