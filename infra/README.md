@@ -41,10 +41,16 @@ terraform -chdir=infra/bootstrap output -raw backend_config > infra/backend.hcl
 ```bash
 REPO=$(terraform -chdir=infra/bootstrap output -raw ecr_repository_url)
 TAG=$(git rev-parse --short=12 HEAD)
+export DOCKER_CONFIG=$(mktemp -d); echo '{}' > "$DOCKER_CONFIG/config.json"   # see note
 aws ecr get-login-password | docker login --username AWS --password-stdin "${REPO%%/*}"
-docker buildx build --platform linux/arm64 -t "$REPO:$TAG" --push .
+docker buildx build --platform linux/arm64 --provenance=false -t "$REPO:$TAG" --push .
+rm -rf "$DOCKER_CONFIG"; unset DOCKER_CONFIG
 echo "$TAG"
 ```
+
+The temporary `DOCKER_CONFIG` avoids `error saving credentials ... The stub
+received bad data`: ECR's login token is too long for the Windows credential
+store that Docker Desktop uses from WSL. `deploy/aws-deploy.sh` does the same.
 
 **3. Main stack:**
 
@@ -72,6 +78,23 @@ Until then API Gateway answers `503`.
 
 ## Deploying new versions
 
+**Automatically:** every push to `main` (i.e. every merged PR) that passes
+`test` and `e2e` is deployed by the `deploy` job in
+`.github/workflows/ci-pipeline.yaml`, followed by a read-only smoke test
+against the live URL.
+
+| GitHub repository secret | Value | Set with |
+|---|---|---|
+| `AWS_DEPLOY_ROLE_ARN` | output `github_deploy_role_arn` | `terraform -chdir=infra output -raw github_deploy_role_arn \| gh secret set AWS_DEPLOY_ROLE_ARN` |
+| `API_URL` | output `api_url` | `terraform -chdir=infra output -raw api_url \| gh secret set API_URL` |
+
+No AWS keys are stored anywhere. The job exchanges GitHub's OIDC token for
+the `gamevault-github-deploy` role, which trusts only `refs/heads/main` of
+this repository. That role may only push to the ECR repository and update
+the one ECS service. The account id is masked in the (public) logs.
+
+**By hand** (same script the job runs):
+
 ```bash
 deploy/aws-deploy.sh             # build the current commit, push, roll out
 deploy/aws-deploy.sh <old-tag>   # roll back to an image already in ECR
@@ -80,8 +103,12 @@ deploy/aws-deploy.sh <old-tag>   # roll back to an image already in ECR
 The script registers a new task definition revision with the new image and
 updates the service. ECS starts the new task, waits for its health check,
 then stops the old one. If the health check never passes, the circuit
-breaker rolls back automatically. CI will run the same script on merges to
-`main` (through the `github_deploy_role_arn` output, no stored keys).
+breaker rolls back automatically, and the script (and the CI job) fails
+with an error instead of reporting success.
+
+A merge between 23:00 and 09:00 registers the new version, but the service
+is scaled to 0. The new version starts at the next scheduled start, and the
+job skips the smoke test with a notice.
 
 ## Day to day
 
