@@ -1,4 +1,4 @@
-name: CI pipeline for the Games API
+name: CI/CD pipeline for the Games API
 
 on:
   pull_request:
@@ -7,10 +7,11 @@ on:
     branches: [main, staging]
   workflow_dispatch:
 
-# A new push cancels the still-running pipeline of the same branch/PR.
+# A new push to a PR cancels its still-running pipeline. On main and staging
+# runs are queued instead, so a deploy is never cut off halfway.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -103,3 +104,61 @@ jobs:
       - name: Stop
         if: always()
         run: $COMPOSE down
+
+  # --------------------------------------------------------------------------
+  # CD: every push to main that passed test + e2e is deployed to AWS.
+  # No AWS keys are stored: GitHub's OIDC token is exchanged for the
+  # gamevault-github-deploy role, which trusts only this repo's main branch
+  # and may only push to ECR and update the one ECS service (infra/iam.tf).
+  # --------------------------------------------------------------------------
+  deploy:
+    needs: [test, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm # native ARM64 build, free for public repos
+    name: deploy to AWS
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # lets this job request the OIDC token
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+          mask-aws-account-id: true # the repo is public, so are its logs
+
+      - name: Build, push and roll out
+        id: deploy
+        run: deploy/aws-deploy.sh
+
+      - name: Smoke test the live API
+        if: steps.deploy.outputs.running == 'true'
+        env:
+          API_URL: ${{ secrets.API_URL }}
+        run: |
+          B=${API_URL%/}
+          echo "== whoami (retries while Cloud Map's 10s DNS TTL moves to the new task)"
+          for _ in $(seq 1 12); do
+            curl -sf "$B/whoami" -o /tmp/whoami.json && break
+            sleep 5
+          done
+          jq -e '.table == "gamevault-games"' /tmp/whoami.json >/dev/null
+          echo "== list (as JSON)"
+          curl -sf "$B/api/games?size=1" -H 'Accept: application/json' | jq -e 'has("items") and has("nextCursor")' >/dev/null
+          echo "== browsers get JSON"
+          curl -sf "$B/api/games?size=1" \
+               -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' \
+            | jq -e 'has("items")' >/dev/null
+          echo "== unknown id is a 404"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/games/smoke-test-missing-id")" = 404
+          echo "smoke test passed"
+
+      - name: Outside the schedule
+        if: steps.deploy.outputs.running != 'true'
+        run: echo "::notice::Service is scaled to 0 right now; the new version starts at the next scheduled start (09:00 Europe/Chisinau)."

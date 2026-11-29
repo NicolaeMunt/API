@@ -239,6 +239,24 @@ class GameApiTest {
                 .andExpect(content().string(containsString("<title>Star Forge</title>")));
     }
 
+    @Test
+    @DisplayName("A browser's Accept header gets JSON, for data and for errors")
+    void browsersGetJson() throws Exception {
+        String browserAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+        String id = createAndGetId("Star Forge", "Orbit Labs", "STRATEGY", 2023);
+
+        mvc.perform(get("/api/games/{id}", id).header("Accept", browserAccept))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.title").value("Star Forge"));
+        mvc.perform(get("/api/games").header("Accept", browserAccept))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.items", hasSize(1)));
+        mvc.perform(get("/api/games/{id}", "does-not-exist").header("Accept", browserAccept))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
     // ---------------------------------------------------------------- update
 
     @Test
