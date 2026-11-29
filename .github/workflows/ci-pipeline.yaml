@@ -135,7 +135,7 @@ jobs:
 
       - name: Build, push and roll out
         id: deploy
-        run: deploy/aws-deploy.sh
+        run: bash deploy/aws-deploy.sh # bash: works even if the exec bit is lost again
 
       - name: Smoke test the live API
         if: steps.deploy.outputs.running == 'true'
