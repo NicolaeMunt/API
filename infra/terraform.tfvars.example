@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+alert_email = "you@example.com"
+
+# The first deploy sets this; afterwards CI deploys new images itself.
+image_tag = "replace-with-git-sha"
+
+# Optional overrides
+# monthly_budget_usd  = 20
+# use_fargate_spot    = false
+# schedule_start_cron = "cron(0 9 * * ? *)"   # null + null = run 24/7
+# schedule_stop_cron  = "cron(0 23 * * ? *)"

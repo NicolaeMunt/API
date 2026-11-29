@@ -33,3 +33,12 @@ build/
 .vscode/
 
 application-local.properties
+
+### Terraform ###
+# .terraform.lock.hcl IS committed (pins provider versions)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+infra/backend.hcl

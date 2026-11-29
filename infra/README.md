@@ -1,0 +1,110 @@
+# GameVault on AWS (setup B)
+
+```
+Client ─► API Gateway (HTTP API, throttling 20 r/s, burst 40)
+            │ VPC Link (free)
+            ▼
+       Cloud Map  api.gamevault.internal (SRV → task IP:8080)
+            │
+            ▼
+   ECS Fargate task, ARM64, 0.25 vCPU / 1 GB, public subnet
+   (security group: 8080 from the VPC Link only)
+            │ gateway VPC endpoint (free)
+            ▼
+       DynamoDB gamevault-games (on-demand)
+```
+
+No load balancer and no NAT gateway, so everything billed by the hour
+belongs to the task. Scheduled scaling runs it 09:00–23:00
+(Europe/Chisinau) and stops it at night. Expected cost is about
+$8–10/month, so roughly $50–60 over 6 months.
+
+| Folder | State | Contains |
+|---|---|---|
+| `bootstrap/` | local file | S3 state bucket, ECR repository, GitHub OIDC provider. Applied once, never destroyed |
+| `.` (this folder) | S3 | VPC, DynamoDB, ECS, Cloud Map, API Gateway, IAM roles, schedule, budget |
+
+## First deploy
+
+Run from the repo root in WSL, logged in with `aws login` (region `eu-north-1`).
+
+**1. Bootstrap (once):**
+
+```bash
+terraform -chdir=infra/bootstrap init
+terraform -chdir=infra/bootstrap apply
+terraform -chdir=infra/bootstrap output -raw backend_config > infra/backend.hcl
+```
+
+**2. Push the first image.** ECS needs an image before it can start a task:
+
+```bash
+REPO=$(terraform -chdir=infra/bootstrap output -raw ecr_repository_url)
+TAG=$(git rev-parse --short=12 HEAD)
+aws ecr get-login-password | docker login --username AWS --password-stdin "${REPO%%/*}"
+docker buildx build --platform linux/arm64 -t "$REPO:$TAG" --push .
+echo "$TAG"
+```
+
+**3. Main stack:**
+
+```bash
+cp infra/terraform.tfvars.example infra/terraform.tfvars
+#   edit: alert_email, and image_tag = the tag printed above
+terraform -chdir=infra init -backend-config=backend.hcl
+terraform -chdir=infra plan
+terraform -chdir=infra apply
+```
+
+**4. Check it:**
+
+```bash
+API=$(terraform -chdir=infra output -raw api_url)
+curl -i "$API/whoami"
+curl -s -X POST "$API/api/games" -H 'Content-Type: application/json' \
+  -d '{"title":"Hollow Path","developer":"Moss Studio","genre":"ADVENTURE","releaseYear":2024}'
+curl -s "$API/api/games"
+aws logs tail /ecs/gamevault-api --follow
+```
+
+The first task takes 1–2 minutes to start and pass its health check.
+Until then API Gateway answers `503`.
+
+## Deploying new versions
+
+```bash
+deploy/aws-deploy.sh             # build the current commit, push, roll out
+deploy/aws-deploy.sh <old-tag>   # roll back to an image already in ECR
+```
+
+The script registers a new task definition revision with the new image and
+updates the service. ECS starts the new task, waits for its health check,
+then stops the old one. If the health check never passes, the circuit
+breaker rolls back automatically. CI will run the same script on merges to
+`main` (through the `github_deploy_role_arn` output, no stored keys).
+
+## Day to day
+
+| Task | Command |
+|---|---|
+| Start now (outside the schedule) | `aws application-autoscaling register-scalable-target --service-namespace ecs --scalable-dimension ecs:service:DesiredCount --resource-id service/gamevault/gamevault-api --min-capacity 1 --max-capacity 1` |
+| Stop now | the same with `--min-capacity 0 --max-capacity 0` |
+| Logs | `aws logs tail /ecs/gamevault-api --follow` (API Gateway: `/apigateway/gamevault`) |
+| Status | `aws ecs describe-services --cluster gamevault --services gamevault-api --query 'services[0].{desired:desiredCount,running:runningCount,events:events[0:3].message}'` |
+| Remove everything except bootstrap | `terraform -chdir=infra destroy` (**deletes the DynamoDB data**) |
+
+The next scheduled start or stop overrides a manual start or stop.
+
+## Gotchas
+
+- **Changing task settings** (CPU, memory, env vars) in Terraform creates a
+  new task definition revision, but the service ignores it on purpose (CI
+  owns the image). Apply, then run `deploy/aws-deploy.sh <current-tag>` to
+  roll the new settings out.
+- **`terraform destroy` deletes the table and its data.** Export it first if
+  you need it.
+- **Budget alerts** go to `alert_email`. They count usage before credits, so
+  they show what you'd pay without them.
+- The task's public IP costs about $3.60/month while it runs. It's there
+  only so the task can reach ECR and AWS APIs without a NAT gateway; the
+  security group blocks all inbound traffic except from the VPC Link.
