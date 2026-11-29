@@ -1,0 +1,36 @@
+# Local development: the API against DynamoDB Local.
+#
+#   docker compose -f deploy/local/docker-compose.yml up -d --build --wait
+#   curl localhost:8080/api/games
+#
+# Only DynamoDB, to run the API from your IDE instead:
+#   docker compose -f deploy/local/docker-compose.yml up -d dynamodb
+#   APP_DYNAMODB_ENDPOINT=http://localhost:8000 APP_DYNAMODB_CREATE_TABLE=true ./mvnw spring-boot:run
+#
+# Data is in memory and resets when the dynamodb container restarts.
+name: gamevault-local
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports: ["8000:8000"]
+    healthcheck:
+      # any HTTP answer (DynamoDB replies 400 to a bare GET) means it's up
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:8000 || exit 1"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  api:
+    build: ../..
+    image: gamevault-api:local
+    ports: ["${GAMEVAULT_PORT:-8080}:8080"]
+    environment:
+      APP_INSTANCE_ID: api-local
+      APP_DYNAMODB_ENDPOINT: http://dynamodb:8000
+      APP_DYNAMODB_CREATE_TABLE: "true"
+    depends_on:
+      dynamodb:
+        condition: service_healthy
+    # health check comes from the Dockerfile (/actuator/health/liveness)

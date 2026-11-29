@@ -17,8 +17,8 @@ permissions:
 
 jobs:
   # --------------------------------------------------------------------------
-  # Compile + all tests. GameApiTest uses Testcontainers (MongoDB + Redis);
-  # ubuntu-latest runners ship with Docker, so it works without extra setup.
+  # Compile + all tests. The tests run against DynamoDB Local through
+  # Testcontainers; ubuntu-latest runners ship with Docker.
   # --------------------------------------------------------------------------
   test:
     runs-on: ubuntu-latest
@@ -45,150 +45,61 @@ jobs:
           path: target/surefire-reports/
 
   # --------------------------------------------------------------------------
-  # Static checks of the Docker / Kubernetes deployment files.
-  # --------------------------------------------------------------------------
-  deploy-config:
-    runs-on: ubuntu-latest
-    name: validate Docker & Kubernetes config
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Generated compose file is up to date
-        run: |
-          bash deploy/docker/generate.sh 5
-          if ! git diff --exit-code -- deploy/docker/; then
-            echo "::error::deploy/docker is out of date. Run 'deploy/docker/generate.sh 5' and commit the result."
-            exit 1
-          fi
-
-      - name: Compose file is valid
-        run: docker compose -f deploy/docker/docker-compose.yml config --quiet
-
-      - name: Lint generate.sh
-        run: shellcheck deploy/docker/generate.sh
-
-      - name: rs-controller compiles
-        run: python3 -m py_compile deploy/replicaset-controller/controller.py
-
-      - name: Kubernetes manifests are valid
-        run: |
-          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          kubectl kustomize deploy/k8s | ./kubeconform -strict -summary
-
-  # --------------------------------------------------------------------------
-  # Build both images (not pushed); handed to the e2e job as an artifact.
-  # --------------------------------------------------------------------------
-  images:
-    runs-on: ubuntu-latest
-    name: build Docker images
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build API image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          tags: gamevault-api:local
-          load: true
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,mode=max,scope=api
-
-      - name: Build rs-controller image
-        uses: docker/build-push-action@v6
-        with:
-          context: deploy/replicaset-controller
-          tags: gamevault-rs-controller:local
-          load: true
-          cache-from: type=gha,scope=rs-controller
-          cache-to: type=gha,mode=max,scope=rs-controller
-
-      - name: Save images
-        run: docker save gamevault-api:local gamevault-rs-controller:local -o images.tar
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: images
-          path: images.tar
-          retention-days: 1
-
-  # --------------------------------------------------------------------------
-  # Deploy the real manifests to a throwaway kind cluster and smoke-test:
-  # replica set forms, the API answers through nginx, reads and writes work.
+  # Build the real Docker image and smoke-test it against DynamoDB Local with
+  # the same compose file developers use.
   # --------------------------------------------------------------------------
   e2e:
-    needs: [test, deploy-config, images]
     runs-on: ubuntu-latest
-    name: deploy to kind and smoke-test
-    timeout-minutes: 20
+    name: build image and smoke-test
+    timeout-minutes: 15
+    env:
+      COMPOSE: docker compose -f deploy/local/docker-compose.yml
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: images
+      - name: Compose file is valid
+        run: $COMPOSE config --quiet
 
-      - uses: helm/kind-action@v1
-        with:
-          cluster_name: gamevault
+      - name: Build and start (waits for health checks)
+        run: $COMPOSE up -d --build --wait --wait-timeout 180
 
-      - name: Load images into kind
+      - name: Smoke test
         run: |
-          docker load -i images.tar
-          kind load docker-image gamevault-api:local gamevault-rs-controller:local --name gamevault
+          B=${BASE_URL:-http://localhost:8080}
+          J='Accept: application/json'
+          T='Content-Type: application/json'
 
-      - name: Deploy
-        run: |
-          kubectl apply -k deploy/k8s
-          kubectl -n gamevault rollout status statefulset/gamevault --timeout=600s
-          kubectl -n gamevault rollout status deployment/nginx --timeout=120s
+          echo "== health"
+          curl -sf "$B/actuator/health" | jq -e '.components.dynamodb.status == "UP"'
 
-      - name: Wait for the replica set to have a primary
-        run: |
-          for _ in $(seq 1 30); do
-            if kubectl -n gamevault exec gamevault-0 -c mongod -- \
-                 mongosh --quiet --eval 'rs.status().members.some(m => m.stateStr === "PRIMARY")' | grep -q true; then
-              kubectl -n gamevault exec gamevault-0 -c mongod -- \
-                mongosh --quiet --eval 'rs.status().members.map(m => m.name.split(".")[0] + "=" + m.stateStr).join(" ")'
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::replica set never elected a primary"
-          exit 1
-
-      - name: Smoke test through nginx
-        run: |
-          kubectl -n gamevault port-forward svc/nginx 8089:80 >/dev/null 2>&1 &
-          B=http://localhost:8089
-          for _ in $(seq 1 30); do curl -sf "$B/actuator/health" >/dev/null && break; sleep 2; done
-
-          echo "== health";  curl -sf "$B/actuator/health" | head -c 200; echo
           echo "== create"
-          ID=$(curl -sf -X POST "$B/api/games" \
-                 -H 'Content-Type: application/json' -H 'Accept: application/json' \
+          ID=$(curl -sf -X POST "$B/api/games" -H "$T" -H "$J" \
                  -d '{"title":"CI Game","developer":"CI","genre":"RPG","releaseYear":2026}' \
                | sed -E 's/.*"id":"([^"]+)".*/\1/')
           echo "created $ID"
-          echo "== read it back from every API pod"
-          for _ in $(seq 1 10); do
-            curl -sf -o /dev/null -D - "$B/api/games/$ID" -H 'Accept: application/json' \
-              | grep -i '^x-instance-id' | tr -d '\r'
-          done | sort | uniq -c
+
+          echo "== read, list, paginate"
+          curl -sf "$B/api/games/$ID" -H "$J" | grep -q '"title":"CI Game"'
+          curl -sf -X POST "$B/api/games" -H "$T" \
+               -d '{"title":"CI Game 2","developer":"CI","genre":"RPG","releaseYear":2026}' >/dev/null
+          PAGE=$(curl -sf "$B/api/games?genre=RPG&size=1" -H "$J")
+          CURSOR=$(echo "$PAGE" | sed -E 's/.*"nextCursor":"([^"]+)".*/\1/')
+          test -n "$CURSOR" && test "$CURSOR" != "$PAGE"
+          curl -sf "$B/api/games?genre=RPG&size=1&cursor=$CURSOR" -H "$J" | grep -q '"title":"CI Game 2"'
+
           echo "== duplicate is rejected"
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/games" \
-                   -H 'Content-Type: application/json' \
-                   -d '{"title":"CI Game","developer":"CI","genre":"RPG","releaseYear":2026}')" = 409
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/games" -H "$T" \
+                   -d '{"title":"ci game","developer":"ci","genre":"RPG","releaseYear":2026}')" = 409
+
           echo "== delete"
           test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$B/api/games/$ID")" = 204
           test "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/games/$ID")" = 404
           echo "smoke test passed"
 
-      - name: Dump cluster state
+      - name: Logs
         if: failure()
-        run: |
-          kubectl -n gamevault get pods -o wide
-          kubectl -n gamevault get events --sort-by=.lastTimestamp | tail -30
-          kubectl -n gamevault logs deploy/rs-controller --tail=50
-          kubectl -n gamevault logs gamevault-0 -c api --tail=50
+        run: $COMPOSE logs --tail=100
+
+      - name: Stop
+        if: always()
+        run: $COMPOSE down

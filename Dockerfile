@@ -8,10 +8,16 @@ RUN mvn -q -B package -DskipTests
 
 # ---- run ------------------------------------------------------------------
 FROM eclipse-temurin:25-jre
+# curl for container health checks (docker compose, ECS)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /src/target/*.jar app.jar
 USER 1000
 EXPOSE 8080
 # Everything environment-specific is injected as env vars, e.g.
-#   SPRING_MONGODB_URI, SPRING_DATA_REDIS_HOST, APP_INSTANCE_ID
+#   APP_DYNAMODB_TABLE, APP_DYNAMODB_ENDPOINT (DynamoDB Local only), APP_INSTANCE_ID
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
+  CMD curl -fs http://localhost:8080/actuator/health/liveness || exit 1
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

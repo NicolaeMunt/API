@@ -1,15 +1,10 @@
 package md.utm.demo.game;
 
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.CachePut;
-import org.springframework.cache.annotation.Cacheable;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
-import md.utm.demo.common.DuplicateGameException;
 import md.utm.demo.common.NotFoundException;
 import md.utm.demo.game.dto.CreateGameRequest;
+import md.utm.demo.game.dto.CursorPage;
 import md.utm.demo.game.dto.GameResponse;
 
 @Service
@@ -21,52 +16,34 @@ public class GameService {
         this.repository = repository;
     }
 
-    // Plain reads: served by this instance's own replica-set member.
-    public Page<GameResponse> findAll(Genre genre, Pageable pageable) {
-        Page<Game> games = (genre == null)
-                ? repository.findByDeletedAtIsNull(pageable)
-                : repository.findByGenreAndDeletedAtIsNull(genre, pageable);
-        return games.map(GameResponse::from);
+    public CursorPage<GameResponse> findAll(Genre genre, int size, String cursor) {
+        return repository.findLive(genre, size, cursor).map(GameResponse::from);
     }
 
-    @Cacheable(value = "games", key = "#id")
     public GameResponse findById(String id) {
-        return repository.findByIdAndDeletedAtIsNull(id)
-                .map(GameResponse::from)
-                .orElseThrow(() -> new NotFoundException("Game " + id + " not found"));
+        return GameResponse.from(findLive(id));
     }
 
-    // Writes: every read that feeds a write goes to the primary (see GameRepository).
+    /** Uniqueness is enforced by the transaction, not a check-then-save. */
     public GameResponse create(CreateGameRequest request) {
-        if (repository.existsForWriteByTitleIgnoreCaseAndDeveloperIgnoreCaseAndDeletedAtIsNull(
-                request.title(), request.developer())) {
-            throw new DuplicateGameException(request.title());
-        }
-        Game game = new Game(request.title(), request.developer(),
+        Game game = Game.newGame(request.title(), request.developer(),
                 request.genre(), request.releaseYear());
-        return GameResponse.from(repository.save(game));
+        return GameResponse.from(repository.create(game));
     }
 
-    // @CachePut instead of @CacheEvict: evicting would let the next GET miss
-    // the cache, read from a replica that hasn't applied the update yet and
-    // cache the stale document for the whole TTL. Putting the fresh value
-    // avoids that window.
-    @CachePut(value = "games", key = "#id")
     public GameResponse update(String id, CreateGameRequest request) {
-        Game game = repository.findForWriteByIdAndDeletedAtIsNull(id)
-                .orElseThrow(() -> new NotFoundException("Game " + id + " not found"));
-
-        game.update(request.title(), request.developer(),
+        Game current = findLive(id);
+        Game updated = current.withDetails(request.title(), request.developer(),
                 request.genre(), request.releaseYear());
-        return GameResponse.from(repository.save(game));
+        return GameResponse.from(repository.update(current, updated));
     }
 
-    @CacheEvict(value = "games", key = "#id")
     public void delete(String id) {
-        Game game = repository.findForWriteByIdAndDeletedAtIsNull(id)
-                .orElseThrow(() -> new NotFoundException("Game " + id + " not found"));
+        repository.softDelete(findLive(id));
+    }
 
-        game.softDelete();
-        repository.save(game);
+    private Game findLive(String id) {
+        return repository.findLiveById(id)
+                .orElseThrow(() -> new NotFoundException("Game " + id + " not found"));
     }
 }

@@ -15,10 +15,10 @@ public record GameResponse(
 ) {
     public static GameResponse from(Game game) {
         return new GameResponse(
-                game.getId(),
-                game.getTitle(),
-                game.getDeveloper(),
-                game.getGenre(),
-                game.getReleaseYear());
+                game.id(),
+                game.title(),
+                game.developer(),
+                game.genre(),
+                game.releaseYear());
     }
 }
