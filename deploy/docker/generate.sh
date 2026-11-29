@@ -79,6 +79,9 @@ echo "    depends_on:"
 for ((i = 0; i < N; i++)); do echo "      - api-$i"; done
 
 for ((i = 0; i < N; i++)); do
+# only api-0 builds the image; the others reuse it
+build_lines=""
+if ((i == 0)); then build_lines=$'\n    build: ../..\n    pull_policy: build'; fi
 cat <<EOF
 
   # ---- pair $i -------------------------------------------------------------
@@ -88,7 +91,7 @@ cat <<EOF
     volumes: [mongo-$i-data:/data/db]
 
   api-$i:
-    <<: *api$( ((i == 0)) && printf '\n    build: ../..\n    pull_policy: build' || true )
+    <<: *api$build_lines
     environment:
       APP_INSTANCE_ID: api-$i
       SPRING_DATA_REDIS_HOST: redis
