@@ -87,18 +87,31 @@ if [[ "$DESIRED" == "0" ]]; then
   exit 0
 fi
 
-aws ecs wait services-stable --region "$REGION" --cluster "$CLUSTER" --services "$SERVICE"
-
-# "stable" is also reported after the circuit breaker rolled back to the old
-# version, so check that the primary deployment really is the new revision.
-# shellcheck disable=SC2016 # the backticks are JMESPath literals, not shell
-read -r PRIMARY_TD ROLLOUT < <(aws ecs describe-services --region "$REGION" \
-  --cluster "$CLUSTER" --services "$SERVICE" --output text \
-  --query 'services[0].deployments[?status==`PRIMARY`] | [0].[taskDefinition, rolloutState]')
-if [[ "$PRIMARY_TD" != "$NEW_ARN" || "$ROLLOUT" != "COMPLETED" ]]; then
-  echo "error: rollout of $TAG failed (primary: $PRIMARY_TD, state: $ROLLOUT)." >&2
-  echo "       ECS rolled back to the previous version; see the service events and /ecs/$SERVICE logs." >&2
-  exit 1
-fi
-report "running=true"
-echo "== deployed $TAG"
+# Wait for ECS's own verdict on the rollout. "aws ecs wait services-stable"
+# isn't enough: it returns as soon as the old task is gone, while ECS keeps
+# the deployment IN_PROGRESS for another minute or two before marking it
+# COMPLETED, and it also returns "stable" after a circuit-breaker rollback.
+echo "== waiting for ECS to finish the rollout"
+for _ in $(seq 1 60); do  # up to 15 minutes
+  # shellcheck disable=SC2016 # the backticks are JMESPath literals, not shell
+  read -r PRIMARY_TD ROLLOUT < <(aws ecs describe-services --region "$REGION" \
+    --cluster "$CLUSTER" --services "$SERVICE" --output text \
+    --query 'services[0].deployments[?status==`PRIMARY`] | [0].[taskDefinition, rolloutState]')
+  if [[ "$PRIMARY_TD" != "$NEW_ARN" ]]; then
+    echo "error: ECS rolled back $TAG to $PRIMARY_TD (the new task never became healthy)." >&2
+    echo "       See the service events and the /ecs/$SERVICE logs." >&2
+    exit 1
+  fi
+  case "$ROLLOUT" in
+    COMPLETED)
+      report "running=true"
+      echo "== deployed $TAG"
+      exit 0 ;;
+    FAILED)
+      echo "error: rollout of $TAG failed; see the service events and the /ecs/$SERVICE logs." >&2
+      exit 1 ;;
+  esac
+  sleep 15
+done
+echo "error: rollout of $TAG still $ROLLOUT after 15 minutes." >&2
+exit 1
