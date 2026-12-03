@@ -32,11 +32,7 @@ import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
-/**
- * DynamoDB access for games, following docs/dynamodb-design.md.
- * Every write is a transaction with condition expressions, so uniqueness and
- * "don't overwrite a newer version" are enforced by DynamoDB itself.
- */
+
 @Repository
 public class GameRepository {
 

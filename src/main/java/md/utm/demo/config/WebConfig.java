@@ -19,13 +19,6 @@ public class WebConfig implements WebMvcConfigurer {
         configurer.strategies(List.of(new BrowsersGetJson()));
     }
 
-    /**
-     * Browsers send {@code Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*}{@code /*;q=0.8}.
-     * The API can't produce HTML, and XML (0.9) outranks the wildcard that
-     * covers JSON (0.8), so browsers would get XML. Any request that accepts
-     * text/html is treated as a browser and gets JSON. Clients that ask for
-     * XML explicitly ({@code Accept: application/xml}) still get XML.
-     */
     static final class BrowsersGetJson implements ContentNegotiationStrategy {
 
         private final HeaderContentNegotiationStrategy header = new HeaderContentNegotiationStrategy();
