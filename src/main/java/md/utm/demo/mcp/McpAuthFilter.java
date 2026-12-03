@@ -35,7 +35,7 @@ public class McpAuthFilter extends OncePerRequestFilter {
     private final String endpoint;
     private final byte[] token;
 
-    public McpAuthFilter(@Value("${spring.ai.mcp.server.modern.mcp-endpoint:/mcp}") String endpoint,
+    public McpAuthFilter(@Value("${spring.ai.mcp.server.streamable-http.mcp-endpoint:/mcp}") String endpoint,
                          @Value("${app.mcp.token:}") String token) {
         this.endpoint = endpoint;
         this.token = token.isBlank() ? null : token.strip().getBytes(StandardCharsets.UTF_8);
