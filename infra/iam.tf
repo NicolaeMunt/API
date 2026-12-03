@@ -3,6 +3,7 @@ locals {
     aws_dynamodb_table.games.arn,
     "${aws_dynamodb_table.games.arn}/index/*",
   ]
+  mcp_token_parameter_arn = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter${var.mcp_token_parameter}"
 }
 
 data "aws_iam_policy_document" "ecs_tasks_assume" {
@@ -25,6 +26,22 @@ resource "aws_iam_role" "execution" {
 resource "aws_iam_role_policy_attachment" "execution" {
   role       = aws_iam_role.execution.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+# Read the MCP token into the container's MCP_TOKEN at task start. A
+# SecureString under the AWS-managed aws/ssm key needs no kms:Decrypt grant.
+data "aws_iam_policy_document" "execution_secrets" {
+  statement {
+    sid       = "McpToken"
+    actions   = ["ssm:GetParameters"]
+    resources = [local.mcp_token_parameter_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "execution_secrets" {
+  name   = "mcp-token"
+  role   = aws_iam_role.execution.id
+  policy = data.aws_iam_policy_document.execution_secrets.json
 }
 
 # ---- task role: what the API code may do (the AWS SDK picks it up) -------

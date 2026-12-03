@@ -48,6 +48,12 @@ resource "aws_ecs_task_definition" "api" {
     environment = [
       { name = "APP_DYNAMODB_TABLE", value = aws_dynamodb_table.games.name },
     ]
+    # Bearer token for /mcp. The parameter is created by hand (infra/README.md),
+    # so its value never lands in the Terraform state. ECS fails to start the
+    # task if it does not exist.
+    secrets = [
+      { name = "MCP_TOKEN", valueFrom = local.mcp_token_parameter_arn },
+    ]
     healthCheck = {
       command     = ["CMD-SHELL", "curl -fs http://localhost:8080/actuator/health/liveness || exit 1"]
       interval    = 15
