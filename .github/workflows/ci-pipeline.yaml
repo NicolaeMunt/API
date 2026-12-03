@@ -157,6 +157,8 @@ jobs:
             | jq -e 'has("items")' >/dev/null
           echo "== unknown id is a 404"
           test "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/games/smoke-test-missing-id")" = 404
+          echo "== /mcp is routed and refuses requests without the token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/mcp" -H 'Content-Type: application/json' -d '{}')" = 401
           echo "smoke test passed"
 
       - name: Outside the schedule

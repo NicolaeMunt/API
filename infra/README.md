@@ -110,6 +110,32 @@ A merge between 23:00 and 09:00 registers the new version, but the service
 is scaled to 0. The new version starts at the next scheduled start, and the
 job skips the smoke test with a notice.
 
+## MCP endpoint
+
+`POST <api_url>/mcp` serves the catalog as MCP tools (protocol 2026-07-28,
+read-only: `list_games`, `get_game`). Every request needs
+`Authorization: Bearer <token>`; the app reads the token from SSM Parameter
+Store into `MCP_TOKEN` at task start.
+
+**Create the token once, before the first apply that includes it** (ECS
+cannot start a task whose secret is missing). Created by hand so the value
+stays out of the Terraform state:
+
+```bash
+aws ssm put-parameter --name /gamevault/mcp-token --type SecureString \
+  --value "$(openssl rand -hex 32)"
+```
+
+Then `terraform -chdir=infra apply` and a deploy (push to `main`, or
+`deploy/aws-deploy.sh`): see the first gotcha below for why apply alone does
+not reach the running task.
+
+| Task | Command |
+|---|---|
+| Read the token | `aws ssm get-parameter --name /gamevault/mcp-token --with-decryption --query Parameter.Value --output text` |
+| Rotate it | `put-parameter` as above with `--overwrite`, then `aws ecs update-service --cluster gamevault --service gamevault-api --force-new-deployment` (a new task reads the new value) |
+| Check it is closed | `curl -s -o /dev/null -w '%{http_code}' -X POST "$API/mcp"` → `401` |
+
 ## Day to day
 
 | Task | Command |

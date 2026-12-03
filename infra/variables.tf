@@ -100,6 +100,12 @@ variable "log_retention_days" {
   default = 7
 }
 
+variable "mcp_token_parameter" {
+  description = "SSM Parameter Store name (SecureString) of the /mcp bearer token. Created by hand, see README."
+  type        = string
+  default     = "/gamevault/mcp-token"
+}
+
 variable "dynamodb_point_in_time_recovery" {
   description = "Continuous backups (small extra cost). Worth turning on once the data matters."
   type        = bool
