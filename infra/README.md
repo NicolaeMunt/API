@@ -112,10 +112,15 @@ job skips the smoke test with a notice.
 
 ## MCP endpoint
 
-`POST <api_url>/mcp` serves the catalog as MCP tools (protocol 2026-07-28,
+`<api_url>/mcp` serves the catalog as MCP tools (stateless Streamable HTTP,
 read-only: `list_games`, `get_game`). Every request needs
 `Authorization: Bearer <token>`; the app reads the token from SSM Parameter
 Store into `MCP_TOKEN` at task start.
+
+In a Claude custom connector (Customize → Connectors → Add custom
+connector): URL `<api_url>/mcp`, sign-in method **API key**, the token as
+the key. Not protocol 2026-07-28 (`MODERN`) yet: the connectors still speak
+the older protocol and a `MODERN` server rejects them with `400`.
 
 **Create the token once, before the first apply that includes it** (ECS
 cannot start a task whose secret is missing). Created by hand so the value

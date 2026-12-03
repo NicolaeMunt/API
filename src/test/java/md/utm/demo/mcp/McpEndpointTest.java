@@ -23,8 +23,8 @@ import md.utm.demo.game.Genre;
 import md.utm.demo.game.dto.CreateGameRequest;
 
 /**
- * The MCP endpoint (protocol 2026-07-28) end to end: token check, tool list,
- * and a tool call that reads DynamoDB Local.
+ * The MCP endpoint (stateless Streamable HTTP) end to end: token check,
+ * initialize, tool list, and tool calls that read DynamoDB Local.
  */
 @SpringBootTest(properties = "app.mcp.token=" + McpEndpointTest.TOKEN)
 @AutoConfigureMockMvc
@@ -32,11 +32,7 @@ import md.utm.demo.game.dto.CreateGameRequest;
 class McpEndpointTest {
 
     static final String TOKEN = "test-token";
-    private static final String VERSION = "2026-07-28";
-    private static final String META = """
-            "_meta":{"io.modelcontextprotocol/protocolVersion":"%s",
-                     "io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},
-                     "io.modelcontextprotocol/clientCapabilities":{}}""".formatted(VERSION);
+    private static final String VERSION = "2025-11-25";
 
     @Autowired MockMvc mvc;
     @Autowired GameService service;
@@ -52,14 +48,25 @@ class McpEndpointTest {
     @Test
     @DisplayName("/mcp with a wrong token is 401")
     void wrongToken() throws Exception {
-        rpc("tools/list", null, "{}", "Bearer not-the-token")
+        rpc("tools/list", "{}", "Bearer not-the-token")
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("initialize answers with the server's name and the client's protocol version")
+    void initialize() throws Exception {
+        rpc("initialize", """
+                {"protocolVersion":"%s","capabilities":{},"clientInfo":{"name":"test","version":"1"}}"""
+                .formatted(VERSION), "Bearer " + TOKEN)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.protocolVersion").value(VERSION))
+                .andExpect(jsonPath("$.result.serverInfo.name").value("gamevault"));
     }
 
     @Test
     @DisplayName("tools/list offers the read-only game tools")
     void listsTools() throws Exception {
-        rpc("tools/list", null, "{" + META + "}", "Bearer " + TOKEN)
+        rpc("tools/list", "{}", "Bearer " + TOKEN)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.tools[*].name", containsInAnyOrder("list_games", "get_game")))
                 .andExpect(jsonPath("$.result.tools[0].annotations.readOnlyHint").value(true));
@@ -70,9 +77,7 @@ class McpEndpointTest {
     void getGame() throws Exception {
         String id = service.create(new CreateGameRequest("Mcp Quest", "Tool Studio", Genre.RPG, 2026)).id();
 
-        rpc("tools/call", "get_game",
-                "{\"name\":\"get_game\",\"arguments\":{\"id\":\"" + id + "\"}," + META + "}",
-                "Bearer " + TOKEN)
+        rpc("tools/call", "{\"name\":\"get_game\",\"arguments\":{\"id\":\"" + id + "\"}}", "Bearer " + TOKEN)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.isError").value(false))
                 .andExpect(jsonPath("$.result.content[0].text", containsString("Mcp Quest")));
@@ -81,25 +86,18 @@ class McpEndpointTest {
     @Test
     @DisplayName("tools/call get_game with an unknown id is a tool error, not an HTTP error")
     void unknownGame() throws Exception {
-        rpc("tools/call", "get_game",
-                "{\"name\":\"get_game\",\"arguments\":{\"id\":\"no-such-game\"}," + META + "}",
-                "Bearer " + TOKEN)
+        rpc("tools/call", "{\"name\":\"get_game\",\"arguments\":{\"id\":\"no-such-game\"}}", "Bearer " + TOKEN)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.isError").value(true))
                 .andExpect(jsonPath("$.result.content[0].text", containsString("not found")));
     }
 
-    private ResultActions rpc(String method, String name, String params, String authorization) throws Exception {
-        var request = post("/mcp")
+    private ResultActions rpc(String method, String params, String authorization) throws Exception {
+        return mvc.perform(post("/mcp")
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
                 .header("Authorization", authorization)
                 .header("MCP-Protocol-Version", VERSION)
-                .header("Mcp-Method", method)
-                .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}");
-        if (name != null) {
-            request.header("Mcp-Name", name);
-        }
-        return mvc.perform(request);
+                .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}"));
     }
 }

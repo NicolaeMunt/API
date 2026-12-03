@@ -27,7 +27,8 @@ resource "aws_apigatewayv2_route" "routes" {
   for_each = toset([
     "ANY /api/{proxy+}",
     "GET /whoami",
-    "POST /mcp", # MCP 2026-07-28 is POST only; the app checks the bearer token
+    "POST /mcp", # MCP requests; the app checks the bearer token
+    "GET /mcp",  # clients probe for an SSE stream; the app answers 405 (none), not a gateway 404
   ])
   api_id    = aws_apigatewayv2_api.main.id
   route_key = each.value

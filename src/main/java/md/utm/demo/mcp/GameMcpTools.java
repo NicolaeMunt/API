@@ -11,8 +11,8 @@ import md.utm.demo.game.dto.CursorPage;
 import md.utm.demo.game.dto.GameResponse;
 
 /**
- * The game catalog as MCP tools, served at /mcp (protocol 2026-07-28, see
- * application.properties) behind {@link McpAuthFilter}. Read-only for now:
+ * The game catalog as MCP tools, served at /mcp (stateless Streamable HTTP,
+ * see application.properties) behind {@link McpAuthFilter}. Read-only for now:
  * every call goes through {@link GameService}, the same as /api/games.
  */
 @Component
