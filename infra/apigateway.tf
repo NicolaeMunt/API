@@ -26,6 +26,7 @@ resource "aws_apigatewayv2_integration" "api" {
 resource "aws_apigatewayv2_route" "routes" {
   for_each = toset([
     "ANY /api/{proxy+}",
+    "GET /",            # the web UI (src/main/resources/static/index.html)
     "GET /whoami",
     "POST /mcp", # MCP requests; the app checks the bearer token
     "GET /mcp",  # clients probe for an SSE stream; the app answers 405 (none), not a gateway 404

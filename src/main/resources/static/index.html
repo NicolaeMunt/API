@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameVault</title>
+<!-- A plain page over /api/games: no build step, no dependencies. -->
+<style>
+  :root { --fg: #1d1d1f; --muted: #6b6b70; --line: #dcdce0; --bg: #f6f6f7; --accent: #2f5bd3; --danger: #b42318; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 13px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  form.grid { display: grid; grid-template-columns: 2fr 2fr 1fr 1fr auto; gap: 8px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input, select, button { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--fg); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; }
+  td.actions { text-align: right; white-space: nowrap; }
+  .empty { color: var(--muted); padding: 16px 6px; }
+  #msg { min-height: 20px; margin: 8px 0 0; font-size: 13px; }
+  #msg.error { color: var(--danger); }
+  #msg.ok { color: #1a7f37; }
+  .more { margin-top: 12px; text-align: center; }
+  @media (max-width: 700px) { form.grid { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>GameVault</h1>
+  <p class="sub">Game catalog · <span id="whoami">…</span></p>
+
+  <section>
+    <h2 id="formTitle">Add a game</h2>
+    <form id="gameForm" class="grid" autocomplete="off">
+      <label>Title <input name="title" required maxlength="200"></label>
+      <label>Developer <input name="developer" required maxlength="120"></label>
+      <label>Genre <select name="genre" required></select></label>
+      <label>Year <input name="releaseYear" type="number" required min="1958" max="2100"></label>
+      <div class="row" style="margin:0">
+        <button class="primary" type="submit" id="saveBtn">Add</button>
+        <button type="button" id="cancelBtn" hidden>Cancel</button>
+      </div>
+    </form>
+    <p id="msg" role="status"></p>
+  </section>
+
+  <section>
+    <div class="row">
+      <label>Genre
+        <select id="filterGenre"><option value="">All</option></select>
+      </label>
+      <label>Per page
+        <select id="pageSize"><option>10</option><option selected>20</option><option>50</option><option>100</option></select>
+      </label>
+      <button type="button" id="refreshBtn">Refresh</button>
+    </div>
+    <table>
+      <thead><tr><th>Title</th><th>Developer</th><th>Genre</th><th>Year</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="more"><button type="button" id="moreBtn" hidden>Load more</button></div>
+  </section>
+</main>
+
+<script>
+// Keep in step with md.utm.demo.game.Genre
+const GENRES = ["ACTION", "ADVENTURE", "RPG", "STRATEGY", "SPORTS", "SIMULATION"];
+const API = "api/games"; // relative, so the page works behind any base URL
+
+const $ = (id) => document.getElementById(id);
+const form = $("gameForm");
+let editingId = null;
+let nextCursor = null;
+
+for (const g of GENRES) {
+  form.genre.add(new Option(g, g));
+  $("filterGenre").add(new Option(g, g));
+}
+
+async function call(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: { "Accept": "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && (data.detail || data.title)) || `HTTP ${res.status}`);
+  return data;
+}
+
+function say(text, kind = "") {
+  const m = $("msg");
+  m.textContent = text;
+  m.className = kind;
+}
+
+function row(game) {
+  const tr = document.createElement("tr");
+  for (const [value, cls] of [[game.title], [game.developer], [game.genre], [game.releaseYear, "num"]]) {
+    const td = tr.insertCell();
+    td.textContent = value; // textContent: titles are user input
+    if (cls) td.className = cls;
+  }
+  const actions = tr.insertCell();
+  actions.className = "actions";
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.textContent = "Edit";
+  edit.onclick = () => startEdit(game);
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "danger";
+  del.textContent = "Delete";
+  del.onclick = () => remove(game, tr);
+  actions.append(edit, " ", del);
+  return tr;
+}
+
+async function load(append = false) {
+  const params = new URLSearchParams({ size: $("pageSize").value });
+  if ($("filterGenre").value) params.set("genre", $("filterGenre").value);
+  if (append && nextCursor) params.set("cursor", nextCursor);
+  try {
+    const page = await call("GET", `${API}?${params}`);
+    const tbody = $("rows");
+    if (!append) tbody.replaceChildren();
+    for (const g of page.items) tbody.append(row(g));
+    if (!tbody.children.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty">No games yet.</td></tr>';
+    }
+    nextCursor = page.nextCursor;
+    $("moreBtn").hidden = !nextCursor;
+  } catch (e) {
+    say(`Could not load games: ${e.message}`, "error");
+  }
+}
+
+function startEdit(game) {
+  editingId = game.id;
+  form.title.value = game.title;
+  form.developer.value = game.developer;
+  form.genre.value = game.genre;
+  form.releaseYear.value = game.releaseYear;
+  $("formTitle").textContent = "Edit game";
+  $("saveBtn").textContent = "Save";
+  $("cancelBtn").hidden = false;
+  say("");
+  form.title.focus();
+}
+
+function resetForm() {
+  editingId = null;
+  form.reset();
+  $("formTitle").textContent = "Add a game";
+  $("saveBtn").textContent = "Add";
+  $("cancelBtn").hidden = true;
+}
+
+async function remove(game, tr) {
+  if (!confirm(`Delete "${game.title}"?`)) return;
+  try {
+    await call("DELETE", `${API}/${encodeURIComponent(game.id)}`);
+    tr.remove();
+    if (editingId === game.id) resetForm();
+    say(`Deleted "${game.title}".`, "ok");
+  } catch (e) {
+    say(e.message, "error");
+  }
+}
+
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const body = {
+    title: form.title.value.trim(),
+    developer: form.developer.value.trim(),
+    genre: form.genre.value,
+    releaseYear: Number(form.releaseYear.value),
+  };
+  $("saveBtn").disabled = true;
+  try {
+    const saved = editingId
+      ? await call("PUT", `${API}/${encodeURIComponent(editingId)}`, body)
+      : await call("POST", API, body);
+    say(`${editingId ? "Saved" : "Added"} "${saved.title}".`, "ok");
+    resetForm();
+    load();
+  } catch (e) {
+    say(e.message, "error");
+  } finally {
+    $("saveBtn").disabled = false;
+  }
+});
+
+$("cancelBtn").onclick = () => { resetForm(); say(""); };
+$("refreshBtn").onclick = () => load();
+$("filterGenre").onchange = () => load();
+$("pageSize").onchange = () => load();
+$("moreBtn").onclick = () => load(true);
+
+fetch("whoami", { headers: { Accept: "application/json" } })
+  .then((r) => r.json())
+  .then((w) => { $("whoami").textContent = `served by ${w.instanceId}`; })
+  .catch(() => { $("whoami").textContent = ""; });
+
+load();
+</script>
+</body>
+</html>
