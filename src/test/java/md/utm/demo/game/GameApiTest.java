@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -326,6 +327,20 @@ class GameApiTest {
         assertThat(raw).containsKey("deletedAt").doesNotContainKeys("gsi_all", "gsi_genre", "gsi_sk");
 
         create("Hollow Path", "Moss Studio", "ADVENTURE", 2024).andExpect(status().isCreated());
+    }
+
+    // -------------------------------------------------------------------- ui
+
+    @Test
+    @DisplayName("GET / serves the web UI to browsers")
+    void webUi() throws Exception {
+        mvc.perform(get("/").accept(MediaType.TEXT_HTML))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("index.html"));
+        mvc.perform(get("/index.html").accept(MediaType.TEXT_HTML))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string(containsString("<title>GameVault</title>")));
     }
 
     // ----------------------------------------------------------------- infra
