@@ -340,7 +340,7 @@ class GameApiTest {
         mvc.perform(get("/index.html").accept(MediaType.TEXT_HTML))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
-                .andExpect(content().string(containsString("<title>GameVault</title>")));
+                .andExpect(content().string(containsString("<title>GameVault PAD</title>")));
     }
 
     // ----------------------------------------------------------------- infra
